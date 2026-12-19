@@ -13,12 +13,14 @@ a fresh venv per commit, built from that commit's `uv.lock` (`uv sync --frozen -
 rollback points `current` back at the previous release. On forge, `forge-deploy pm2-mcp`
 builds the release, checks it and moves `current`; `pm2 restart pm2-mcp` then picks it up.
 
-On a host without forge-deploy, build the venv by hand and point `script` at it. The audit
-line below checks what that venv holds:
+On a host without forge-deploy, build the release by hand with the recipe in
+[Later upgrades within v0.5.x](#later-upgrades-within-v05x), which builds
+`/opt/venvs/pm2-mcp/releases/<commit>` and moves `current` the same way forge-deploy does, so
+the ecosystem file's `script` path is right as shipped. Don't point `script` at the checkout's
+`.venv`. The recipe runs this audit line over the release venv (`$venv`):
 
 ```bash
-uv sync --frozen --no-dev --no-editable
-uv pip freeze -q -p .venv | grep -v '^pm2-mcp ' \
+uv pip freeze -q -p "$venv" | grep -v '^pm2-mcp ' \
   | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
 ```
 
@@ -338,18 +340,34 @@ that runs. On forge:
 forge-deploy pm2-mcp --build <build> --sha merged   # builds releases/<commit>, moves current
 ```
 
-On a host without forge-deploy, build the release by hand and move `current` to it:
+On a host without forge-deploy, build the release by hand and move `current` to it. Run it
+as a script (or paste it into `bash -c '...'`), not line by line: `set -euo pipefail` is what
+keeps a failed fetch, build or audit from moving `current` and restarting onto a partial
+release.
 
 ```bash
-c=$(git -C /path/to/pm2-mcp rev-parse origin/main)
-w=$(mktemp -d) && git -C /path/to/pm2-mcp worktree add --detach "$w" $c
-UV_PROJECT_ENVIRONMENT=/opt/venvs/pm2-mcp/releases/$c \
+#!/usr/bin/env bash
+set -euo pipefail
+repo=/path/to/pm2-mcp
+git -C "$repo" fetch origin
+c=$(git -C "$repo" rev-parse --verify 'origin/main^{commit}')
+[[ "$c" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit: $c" >&2; exit 1; }
+venv=/opt/venvs/pm2-mcp/releases/$c
+w=$(mktemp -d)
+git -C "$repo" worktree add --detach "$w" "$c"
+trap 'git -C "$repo" worktree remove --force "$w"' EXIT
+# the system interpreter, as forge-deploy builds it (no uv-managed Python download)
+UV_PYTHON_PREFERENCE=only-system UV_PROJECT_ENVIRONMENT="$venv" \
   uv sync --frozen --no-dev --no-editable --project "$w"
-# the audit line from "Deploying", with -p /opt/venvs/pm2-mcp/releases/$c
-ln -sfn releases/$c /opt/venvs/pm2-mcp/current.new && mv -T /opt/venvs/pm2-mcp/current.new /opt/venvs/pm2-mcp/current
-git -C /path/to/pm2-mcp worktree remove "$w"
+uv pip freeze -q -p "$venv" | grep -v '^pm2-mcp ' \
+  | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
+ln -sfn "releases/$c" /opt/venvs/pm2-mcp/current.new
+mv -T /opt/venvs/pm2-mcp/current.new /opt/venvs/pm2-mcp/current
 pm2 restart pm2-mcp
 ```
+
+The first install has no `current` to restart into: stop before `pm2 restart` and use the
+clean start from [Starting it cleanly](#starting-it-cleanly) instead.
 
 Then run the checks in [Verifying a deploy actually took](#verifying-a-deploy-actually-took):
 they read `current`, not the checkout. Rolling back is moving `current` to the previous
