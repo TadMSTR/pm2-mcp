@@ -20,7 +20,7 @@ the ecosystem file's `script` path is right as shipped. Don't point `script` at 
 `.venv`. The recipe runs this audit line over the release venv (`$venv`):
 
 ```bash
-uv pip freeze -q -p "$venv" | grep -v '^pm2-mcp ' \
+uv pip freeze -q -p "${venv:?}" | grep -v '^pm2-mcp ' \
   | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
 ```
 
@@ -314,19 +314,22 @@ force, because that is the moment a fresh environment is captured.
 
 ### From v0.4.x to v0.5.0: a launch-path change, so no `pm2 restart`
 
-v0.4.x ran `.venv/bin/python3 server.py` from the checkout; v0.5.0 runs `.venv/bin/pm2-mcp`.
-PM2 holds the old definition in its dump, and once the checkout is at v0.5.0 there is no
-top-level `server.py`, so **a `pm2 restart` at any point after the pull crash-loops**. In
-this order:
+v0.4.x ran `.venv/bin/python3 server.py` from the checkout; v0.5.0 runs
+`/opt/venvs/pm2-mcp/current/bin/pm2-mcp`, a release venv outside the checkout. PM2 holds the
+old definition in its dump, and once the checkout is at v0.5.0 there is no top-level
+`server.py`, so **a `pm2 restart` at any point after the pull crash-loops**. In this order:
 
 ```bash
 git -C /path/to/pm2-mcp pull
-cd /path/to/pm2-mcp && uv sync --frozen --no-dev --no-editable
-# the deployed-venv audit from "Deploying" above: expect no known vulnerabilities
+# build the first release: the recipe in "Later upgrades within v0.5.x" below, run as a
+# script with its last line (`pm2 restart pm2-mcp`) removed. It runs the audit over the
+# release venv and stops on a finding. On forge, forge-deploy builds it instead.
 pm2 delete pm2-mcp
 # the clean-start command and check from "Starting it cleanly"; exit 0, then:
 pm2 save
 ```
+
+Don't `uv sync` the checkout's `.venv` for this: nothing runs from it.
 
 Then run the deploy-verification checks above, including the Host check over the wire.
 
@@ -359,7 +362,7 @@ trap 'git -C "$repo" worktree remove --force "$w"' EXIT
 # the system interpreter, as forge-deploy builds it (no uv-managed Python download)
 UV_PYTHON_PREFERENCE=only-system UV_PROJECT_ENVIRONMENT="$venv" \
   uv sync --frozen --no-dev --no-editable --project "$w"
-uv pip freeze -q -p "$venv" | grep -v '^pm2-mcp ' \
+uv pip freeze -q -p "${venv:?}" | grep -v '^pm2-mcp ' \
   | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
 # the installed version must be the commit's own
 want=$(git -C "$repo" show "$c:pyproject.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
