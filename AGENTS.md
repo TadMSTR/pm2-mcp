@@ -54,9 +54,11 @@ uv run pytest                                # coverage floor comes from pyproje
 uv run pytest -m integration --no-cov        # real pm2; needs pm2 on PATH
 ```
 
-**Deploying is not `git pull`.** The PM2 app runs the installed package from `.venv`, so a
-change reaches it only after the venv is reinstalled from `uv.lock`
-(`uv sync --frozen --no-dev --no-editable`). That is sysadmin's job, not this repo's.
+**Deploying is not `git pull`.** The PM2 app runs the installed package from the release
+`/opt/venvs/pm2-mcp/current` names (`releases/<commit>`, a fresh venv built from that commit's
+`uv.lock` with `uv sync --frozen --no-dev --no-editable`), not from this checkout or its `.venv`.
+A change reaches it only when a new release is built and `current` moved. That is sysadmin's
+job, not this repo's.
 
 ## Git workflow
 

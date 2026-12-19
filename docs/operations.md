@@ -204,12 +204,14 @@ done
 ### Verifying a deploy actually took
 
 "Shipped" and "running" have diverged in this repo's history, so compare rather than assume.
-Since v0.5.0 the running code is the package installed in `.venv`, so compare against that,
-not the checkout:
+The running code is the package installed in the release that `/opt/venvs/pm2-mcp/current`
+names, not the checkout and not its `.venv` (the development environment), so compare against
+that:
 
 ```bash
-.venv/bin/python -c "import importlib.metadata as m; print(m.version('pm2-mcp'))"
-stat -c '%y' .venv/lib/python3*/site-packages/pm2_mcp/server.py
+readlink /opt/venvs/pm2-mcp/current        # releases/<commit>: the commit that runs
+/opt/venvs/pm2-mcp/current/bin/python -I -c "import importlib.metadata as m; print(m.version('pm2-mcp'))"
+stat -c '%y' /opt/venvs/pm2-mcp/current/lib/python3*/site-packages/pm2_mcp/server.py
 pm2 jlist | python3 -c "
 import json,sys,datetime
 for a in json.load(sys.stdin):
@@ -219,7 +221,7 @@ for a in json.load(sys.stdin):
 
 **The restart timestamp must be later than the installed file's mtime.** If it isn't, the
 process is still running the old code no matter what the repository says. And the installed
-version must be the one you meant to deploy: a `git pull` without a reinstall changes the
+version must be the one you meant to deploy: a `git pull` without a new release changes the
 checkout and nothing else.
 
 **One false positive to know about, because it has already happened once.** `mtime` cannot
