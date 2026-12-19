@@ -361,6 +361,10 @@ UV_PYTHON_PREFERENCE=only-system UV_PROJECT_ENVIRONMENT="$venv" \
   uv sync --frozen --no-dev --no-editable --project "$w"
 uv pip freeze -q -p "$venv" | grep -v '^pm2-mcp ' \
   | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
+# the installed version must be the commit's own
+want=$(git -C "$repo" show "$c:pyproject.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+got=$("$venv/bin/python" -I -c "import importlib.metadata as m; print(m.version('pm2-mcp'))")
+[[ -n "$want" && "$got" == "$want" ]] || { echo "installed $got, commit says $want" >&2; exit 1; }
 ln -sfn "releases/$c" /opt/venvs/pm2-mcp/current.new
 mv -T /opt/venvs/pm2-mcp/current.new /opt/venvs/pm2-mcp/current
 pm2 restart pm2-mcp
