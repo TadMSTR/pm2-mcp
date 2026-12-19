@@ -2,6 +2,18 @@
 
 All notable changes to pm2-mcp are documented here.
 
+## [Unreleased]
+
+### Changed
+- **The PM2 app runs from a release venv outside the checkout**:
+  `/opt/venvs/pm2-mcp/current/bin/pm2-mcp`, which points at `releases/<commit>`.
+  `ecosystem.config.js` uses absolute paths, and `tests/test_ecosystem.py` pins its `script` and
+  `cwd` to the release.
+- `docs/operations.md`: verify a deploy against the release, start it from a clean environment,
+  and upgrade by building a new release. The hand-run release recipe fetches, checks the commit,
+  stops on failure and reads the installed version back. The audit line refuses an empty `$venv`.
+- `filelock` 4.7.0 (dev dependency) for the CI dependency audit.
+
 ## [0.5.1] — 2026-11-15
 
 ### Fixed
