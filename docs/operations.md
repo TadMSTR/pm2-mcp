@@ -7,8 +7,14 @@ Running, checking and recovering `pm2-mcp`.
 ## Deploying
 
 The server runs as a PM2 app defined by the repository's own `ecosystem.config.js`, which
-runs the venv's `pm2-mcp` entry point. Install the package into that venv from the lock,
-non-editable, first: the running code is then the installed package, not the checkout.
+runs `/opt/venvs/pm2-mcp/current/bin/pm2-mcp`. `current` is a symlink to `releases/<commit>`:
+a fresh venv per commit, built from that commit's `uv.lock` (`uv sync --frozen --no-dev
+--no-editable`), so the running code is the installed package, not the checkout, and a
+rollback points `current` back at the previous release. On forge, `forge-deploy pm2-mcp`
+builds the release, checks it and moves `current`; `pm2 restart pm2-mcp` then picks it up.
+
+On a host without forge-deploy, build the venv by hand and point `script` at it. The audit
+line below checks what that venv holds:
 
 ```bash
 uv sync --frozen --no-dev --no-editable
@@ -149,9 +155,9 @@ If you see this error after a config change, the fix is the config, not the guar
 
 ### Changing `ecosystem.config.js` needs more than `pm2 restart`
 
-`pm2 restart` re-execs the installed entry point, `.venv/bin/pm2-mcp`. Since v0.5.0 that is
-the package installed in the venv, so a change made only in the checkout does **not** land
-on a restart. Reinstall first (`uv sync --frozen --no-dev --no-editable`). `restart` also
+`pm2 restart` re-execs the installed entry point in the release `current` names, so a
+change made only in the checkout does **not** land on a restart: it needs a new release
+(`forge-deploy pm2-mcp`, or a hand-built venv elsewhere). `restart` also
 re-reads its configuration from PM2's own dump, not from `ecosystem.config.js`, so **config**
 changes do not land either. Measured 2026-09-10: the file was edited 2026-09-09 21:17 and the process restarted
 2026-09-10 05:53, yet the live process still carried `args` the file no longer declared.
@@ -291,7 +297,7 @@ itself is an operator decision, not something to do as part of another change.
 | Symptom | What to do |
 |---|---|
 | Tools time out, process `online` | `pm2 restart pm2-mcp`, then re-check the bind with `ss` |
-| Crash loop (`restart_time` climbing) | `pm2 logs pm2-mcp --nostream --lines 100`. Usually `.venv/bin/pm2-mcp` does not exist (the venv was not reinstalled, or holds an editable install from before v0.5.0), or `PM2_MCP_ENV_MODE` holds an unrecognised value |
+| Crash loop (`restart_time` climbing) | `pm2 logs pm2-mcp --nostream --lines 100`. Usually the `script` path does not exist (`current` names no release, or the release holds an editable install), or `PM2_MCP_ENV_MODE` holds an unrecognised value |
 | Port 8486 held by something else | `ss -tlnp \| grep 8486`. The app will crash-loop until the port is free |
 | Bad PM2 registration (wrong args, wrong env) | Needs `pm2 delete pm2-mcp`, then the clean start and check from [Starting it cleanly](#starting-it-cleanly). **This server cannot do it** — there is no `delete` verb, deliberately |
 
