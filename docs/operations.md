@@ -7,12 +7,20 @@ Running, checking and recovering `pm2-mcp`.
 ## Deploying
 
 The server runs as a PM2 app defined by the repository's own `ecosystem.config.js`, which
-runs the venv's `pm2-mcp` entry point. Install the package into that venv from the lock,
-non-editable, first: the running code is then the installed package, not the checkout.
+runs `/opt/venvs/pm2-mcp/current/bin/pm2-mcp`. `current` is a symlink to `releases/<commit>`:
+a fresh venv per commit, built from that commit's `uv.lock` (`uv sync --frozen --no-dev
+--no-editable`), so the running code is the installed package, not the checkout, and a
+rollback points `current` back at the previous release. On forge, `forge-deploy pm2-mcp`
+builds the release, checks it and moves `current`; `pm2 restart pm2-mcp` then picks it up.
+
+On a host without forge-deploy, build the release by hand with the recipe in
+[Later upgrades within v0.5.x](#later-upgrades-within-v05x), which builds
+`/opt/venvs/pm2-mcp/releases/<commit>` and moves `current` the same way forge-deploy does, so
+the ecosystem file's `script` path is right as shipped. Don't point `script` at the checkout's
+`.venv`. The recipe runs this audit line over the release venv (`$venv`):
 
 ```bash
-uv sync --frozen --no-dev --no-editable
-uv pip freeze -q -p .venv | grep -v '^pm2-mcp ' \
+uv pip freeze -q -p "${venv:?}" | grep -v '^pm2-mcp ' \
   | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
 ```
 
@@ -149,9 +157,9 @@ If you see this error after a config change, the fix is the config, not the guar
 
 ### Changing `ecosystem.config.js` needs more than `pm2 restart`
 
-`pm2 restart` re-execs the installed entry point, `.venv/bin/pm2-mcp`. Since v0.5.0 that is
-the package installed in the venv, so a change made only in the checkout does **not** land
-on a restart. Reinstall first (`uv sync --frozen --no-dev --no-editable`). `restart` also
+`pm2 restart` re-execs the installed entry point in the release `current` names, so a
+change made only in the checkout does **not** land on a restart: it needs a new release
+(`forge-deploy pm2-mcp`, or a hand-built venv elsewhere). `restart` also
 re-reads its configuration from PM2's own dump, not from `ecosystem.config.js`, so **config**
 changes do not land either. Measured 2026-09-10: the file was edited 2026-09-09 21:17 and the process restarted
 2026-09-10 05:53, yet the live process still carried `args` the file no longer declared.
@@ -198,12 +206,14 @@ done
 ### Verifying a deploy actually took
 
 "Shipped" and "running" have diverged in this repo's history, so compare rather than assume.
-Since v0.5.0 the running code is the package installed in `.venv`, so compare against that,
-not the checkout:
+The running code is the package installed in the release that `/opt/venvs/pm2-mcp/current`
+names, not the checkout and not its `.venv` (the development environment), so compare against
+that:
 
 ```bash
-.venv/bin/python -c "import importlib.metadata as m; print(m.version('pm2-mcp'))"
-stat -c '%y' .venv/lib/python3*/site-packages/pm2_mcp/server.py
+readlink /opt/venvs/pm2-mcp/current        # releases/<commit>: the commit that runs
+/opt/venvs/pm2-mcp/current/bin/python -I -c "import importlib.metadata as m; print(m.version('pm2-mcp'))"
+stat -c '%y' /opt/venvs/pm2-mcp/current/lib/python3*/site-packages/pm2_mcp/server.py
 pm2 jlist | python3 -c "
 import json,sys,datetime
 for a in json.load(sys.stdin):
@@ -213,7 +223,7 @@ for a in json.load(sys.stdin):
 
 **The restart timestamp must be later than the installed file's mtime.** If it isn't, the
 process is still running the old code no matter what the repository says. And the installed
-version must be the one you meant to deploy: a `git pull` without a reinstall changes the
+version must be the one you meant to deploy: a `git pull` without a new release changes the
 checkout and nothing else.
 
 **One false positive to know about, because it has already happened once.** `mtime` cannot
@@ -291,7 +301,7 @@ itself is an operator decision, not something to do as part of another change.
 | Symptom | What to do |
 |---|---|
 | Tools time out, process `online` | `pm2 restart pm2-mcp`, then re-check the bind with `ss` |
-| Crash loop (`restart_time` climbing) | `pm2 logs pm2-mcp --nostream --lines 100`. Usually `.venv/bin/pm2-mcp` does not exist (the venv was not reinstalled, or holds an editable install from before v0.5.0), or `PM2_MCP_ENV_MODE` holds an unrecognised value |
+| Crash loop (`restart_time` climbing) | `pm2 logs pm2-mcp --nostream --lines 100`. Usually the `script` path does not exist (`current` names no release, or the release holds an editable install), or `PM2_MCP_ENV_MODE` holds an unrecognised value |
 | Port 8486 held by something else | `ss -tlnp \| grep 8486`. The app will crash-loop until the port is free |
 | Bad PM2 registration (wrong args, wrong env) | Needs `pm2 delete pm2-mcp`, then the clean start and check from [Starting it cleanly](#starting-it-cleanly). **This server cannot do it** — there is no `delete` verb, deliberately |
 
@@ -304,33 +314,73 @@ force, because that is the moment a fresh environment is captured.
 
 ### From v0.4.x to v0.5.0: a launch-path change, so no `pm2 restart`
 
-v0.4.x ran `.venv/bin/python3 server.py` from the checkout; v0.5.0 runs `.venv/bin/pm2-mcp`.
-PM2 holds the old definition in its dump, and once the checkout is at v0.5.0 there is no
-top-level `server.py`, so **a `pm2 restart` at any point after the pull crash-loops**. In
-this order:
+v0.4.x ran `.venv/bin/python3 server.py` from the checkout; v0.5.0 runs
+`/opt/venvs/pm2-mcp/current/bin/pm2-mcp`, a release venv outside the checkout. PM2 holds the
+old definition in its dump, and once the checkout is at v0.5.0 there is no top-level
+`server.py`, so **a `pm2 restart` at any point after the pull crash-loops**. In this order:
 
 ```bash
 git -C /path/to/pm2-mcp pull
-cd /path/to/pm2-mcp && uv sync --frozen --no-dev --no-editable
-# the deployed-venv audit from "Deploying" above: expect no known vulnerabilities
+# build the first release: the recipe in "Later upgrades within v0.5.x" below, run as a
+# script with its last line (`pm2 restart pm2-mcp`) removed. It runs the audit over the
+# release venv and stops on a finding. On forge, forge-deploy builds it instead.
 pm2 delete pm2-mcp
 # the clean-start command and check from "Starting it cleanly"; exit 0, then:
 pm2 save
 ```
 
+Don't `uv sync` the checkout's `.venv` for this: nothing runs from it.
+
 Then run the deploy-verification checks above, including the Host check over the wire.
 
 ### Later upgrades within v0.5.x
 
+A new release is a new venv, not a reinstall in the checkout: the app runs
+`/opt/venvs/pm2-mcp/current/bin/pm2-mcp`, so syncing the checkout's `.venv` changes nothing
+that runs. On forge:
+
 ```bash
-git -C /path/to/pm2-mcp pull
-cd /path/to/pm2-mcp && uv sync --frozen --no-dev --no-editable
+forge-deploy pm2-mcp --build <build> --sha merged   # builds releases/<commit>, moves current
+```
+
+On a host without forge-deploy, build the release by hand and move `current` to it. Run it
+as a script (or paste it into `bash -c '...'`), not line by line: `set -euo pipefail` is what
+keeps a failed fetch, build or audit from moving `current` and restarting onto a partial
+release.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+repo=/path/to/pm2-mcp
+git -C "$repo" fetch origin
+c=$(git -C "$repo" rev-parse --verify 'origin/main^{commit}')
+[[ "$c" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit: $c" >&2; exit 1; }
+venv=/opt/venvs/pm2-mcp/releases/$c
+w=$(mktemp -d)
+git -C "$repo" worktree add --detach "$w" "$c"
+trap 'git -C "$repo" worktree remove --force "$w"' EXIT
+# the system interpreter, as forge-deploy builds it (no uv-managed Python download)
+UV_PYTHON_PREFERENCE=only-system UV_PROJECT_ENVIRONMENT="$venv" \
+  uv sync --frozen --no-dev --no-editable --project "$w"
+uv pip freeze -q -p "${venv:?}" | grep -v '^pm2-mcp ' \
+  | uvx -q --from pip-audit==2.10.1 pip-audit --strict -r /dev/stdin --no-deps --disable-pip
+# the installed version must be the commit's own
+want=$(git -C "$repo" show "$c:pyproject.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+got=$("$venv/bin/python" -I -c "import importlib.metadata as m; print(m.version('pm2-mcp'))")
+[[ -n "$want" && "$got" == "$want" ]] || { echo "installed $got, commit says $want" >&2; exit 1; }
+ln -sfn "releases/$c" /opt/venvs/pm2-mcp/current.new
+mv -T /opt/venvs/pm2-mcp/current.new /opt/venvs/pm2-mcp/current
 pm2 restart pm2-mcp
 ```
 
-The reinstall is what changes the running code; `restart` alone would re-exec the old
-installed package. An `ecosystem.config.js` change needs the delete and clean-start cycle
-instead of `restart`.
+The first install has no `current` to restart into: stop before `pm2 restart` and use the
+clean start from [Starting it cleanly](#starting-it-cleanly) instead.
+
+Then run the checks in [Verifying a deploy actually took](#verifying-a-deploy-actually-took):
+they read `current`, not the checkout. Rolling back is moving `current` to the previous
+release and `pm2 restart pm2-mcp`. An `ecosystem.config.js` change needs the delete and
+clean-start cycle instead of `restart`. `uv sync` in the checkout is for development and tests
+only.
 
 ## Logs
 

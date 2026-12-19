@@ -100,7 +100,12 @@ non-editable, so the running code is the installed package rather than the check
 uv sync --frozen --no-dev --no-editable
 ```
 
-This puts the `pm2-mcp` entry point at `.venv/bin/pm2-mcp`.
+This puts the `pm2-mcp` entry point at `.venv/bin/pm2-mcp`, which is what development and
+[Run directly](#run-directly) use. The shipped `ecosystem.config.js` runs a venv outside the
+checkout instead: `/opt/venvs/pm2-mcp/current/bin/pm2-mcp`, where `current` is a symlink to
+`releases/<commit>`, a venv built the same way from that commit's lock. On forge,
+`forge-deploy pm2-mcp` builds the release and moves `current`
+([docs/operations.md](docs/operations.md#deploying)).
 
 ### Run as a PM2 process (recommended)
 
@@ -114,8 +119,8 @@ env -i HOME="$HOME" PATH=/usr/bin:/bin PM2_HOME="${PM2_HOME:-$HOME/.pm2}" \
 pm2 save
 ```
 
-Three things in it are host-specific: `script` (the venv's `pm2-mcp` entry point), `cwd`,
-and the log paths. Leave the rest alone — in particular `env: {}`, which is empty deliberately and
+Three things in it are host-specific: `script` (the venv's `pm2-mcp` entry point, an
+absolute path), `cwd`, and the log paths. Leave the rest alone — in particular `env: {}`, which is empty deliberately and
 carries a comment explaining why. See [examples/](examples/) and
 [docs/operations.md](docs/operations.md).
 

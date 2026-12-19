@@ -126,6 +126,9 @@ exclude_also = [
 # against mutmut 3.7.0's own configuration.py.
 source_paths = ["src/pm2_mcp/server.py"]
 pytest_add_cli_args_test_selection = ["tests/"]
+# tests/test_ecosystem.py reads the ecosystem file beside tests/, and mutmut runs the suite from
+# mutants/, which holds only the source and tests unless told otherwise.
+also_copy = ["ecosystem.config.js"]
 # --no-cov is load-bearing, not tidiness, and this is the pilot's most transferable finding.
 #
 # [tool.pytest.ini_options].addopts turns coverage on for EVERY pytest run, carrying

@@ -1,5 +1,8 @@
-// Paths are derived, not written out: the checkout is wherever this file is, and logs go
-// to ~/logs. Adjust LOG_FILE if your host keeps logs elsewhere.
+// Absolute paths, not derived from __dirname: forge recreates the process from a copy of this
+// file in a scratch directory (deploy-standard-2026-11 p6b), where __dirname is that directory.
+// The script is the release forge-deploy builds, /opt/venvs/pm2-mcp/current -> releases/<sha>,
+// not this checkout; its .venv is the dev environment. Logs go to ~/logs. Adjust the paths and
+// LOG_FILE for another host.
 const os = require("os");
 const path = require("path");
 
@@ -9,21 +12,17 @@ module.exports = {
   apps: [
     {
       name: "pm2-mcp",
-      // The console entry point the package installs (v0.5.0, src/ layout). Until
-      // v0.5.0 this was the venv's python3 with `server.py` as its first arg, run from
-      // the checkout. Changing it needs `pm2 delete` + `pm2 start` (see below), and the
-      // venv must hold a NON-editable install from uv.lock first, or this path does not
-      // exist.
-      // SECURITY[accepted]: the entry point and its venv live inside this checkout,
-      // which anything running as this user can write (HA-34 residual). Better than
-      // v0.4.x, which ran server.py straight from the working tree: with a
-      // non-editable install, a pull or an edit in the checkout changes nothing until
-      // someone reinstalls. It is the norm for every PM2-run MCP server on this host,
-      // so it is recorded rather than moved. Audit: 2026-10-25/pm2-mcp-review-2026-10
-      // (F-06, Info).
-      script: path.join(__dirname, ".venv", "bin", "pm2-mcp"),
+      // The console entry point the package installs (v0.5.0, src/ layout), from the
+      // release forge-deploy builds: a fresh venv per commit from uv.lock (`uv sync
+      // --frozen --no-dev --no-editable`), so a pull or an edit in the checkout changes
+      // nothing that runs. Changing it needs `pm2 delete` + `pm2 start` (see below).
+      // SECURITY: since deploy-standard-2026-11 p6b the entry point no longer lives in
+      // this checkout (audit 2026-10-25/pm2-mcp-review-2026-10 F-06, Info, HA-34
+      // residual). The release is still owned by this user, so anything running as it
+      // can write there too; root-owned releases are agent-isolation's later work.
+      script: "/opt/venvs/pm2-mcp/current/bin/pm2-mcp",
       args: ["--host", "127.0.0.1", "--port", "8486"],
-      cwd: __dirname,
+      cwd: "/opt/venvs/pm2-mcp",
       interpreter: "none",
 
       // Empty ON PURPOSE — this server requires nothing from the environment.
@@ -58,9 +57,9 @@ module.exports = {
       // 2026-09-10: this file was edited 2026-09-09 21:17 and the process was
       // restarted 2026-09-10 05:53, yet the live process still carried the args
       // the file no longer declared. `pm2 restart` re-execs the script from disk
-      // but re-reads its config from PM2's own dump, not from here. Since v0.5.0
-      // the code it re-execs is the INSTALLED package in .venv, not the checkout:
-      // a `git pull` changes nothing until the venv is reinstalled from uv.lock.
+      // but re-reads its config from PM2's own dump, not from here. The code it
+      // re-execs is the INSTALLED package in the release `current` names: a
+      // `git pull` changes nothing until forge-deploy builds a new release.
       // Applying a change to this file needs `pm2 delete` + `pm2 start
       // ecosystem.config.js`. Use the `env -i` form and its check in
       // docs/operations.md ("Starting it cleanly"): a bare `pm2 start` re-captures the calling shell's
