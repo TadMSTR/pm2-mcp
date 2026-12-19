@@ -330,15 +330,32 @@ Then run the deploy-verification checks above, including the Host check over the
 
 ### Later upgrades within v0.5.x
 
+A new release is a new venv, not a reinstall in the checkout: the app runs
+`/opt/venvs/pm2-mcp/current/bin/pm2-mcp`, so syncing the checkout's `.venv` changes nothing
+that runs. On forge:
+
 ```bash
-git -C /path/to/pm2-mcp pull
-cd /path/to/pm2-mcp && uv sync --frozen --no-dev --no-editable
+forge-deploy pm2-mcp --build <build> --sha merged   # builds releases/<commit>, moves current
+```
+
+On a host without forge-deploy, build the release by hand and move `current` to it:
+
+```bash
+c=$(git -C /path/to/pm2-mcp rev-parse origin/main)
+w=$(mktemp -d) && git -C /path/to/pm2-mcp worktree add --detach "$w" $c
+UV_PROJECT_ENVIRONMENT=/opt/venvs/pm2-mcp/releases/$c \
+  uv sync --frozen --no-dev --no-editable --project "$w"
+# the audit line from "Deploying", with -p /opt/venvs/pm2-mcp/releases/$c
+ln -sfn releases/$c /opt/venvs/pm2-mcp/current.new && mv -T /opt/venvs/pm2-mcp/current.new /opt/venvs/pm2-mcp/current
+git -C /path/to/pm2-mcp worktree remove "$w"
 pm2 restart pm2-mcp
 ```
 
-The reinstall is what changes the running code; `restart` alone would re-exec the old
-installed package. An `ecosystem.config.js` change needs the delete and clean-start cycle
-instead of `restart`.
+Then run the checks in [Verifying a deploy actually took](#verifying-a-deploy-actually-took):
+they read `current`, not the checkout. Rolling back is moving `current` to the previous
+release and `pm2 restart pm2-mcp`. An `ecosystem.config.js` change needs the delete and
+clean-start cycle instead of `restart`. `uv sync` in the checkout is for development and tests
+only.
 
 ## Logs
 

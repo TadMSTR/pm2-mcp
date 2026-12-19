@@ -27,7 +27,8 @@ def test_script_is_in_the_release():
 def test_cwd_is_outside_the_checkout():
     cwd = _field(ECOSYSTEM.read_text(), "cwd")
     checkout = str(ECOSYSTEM.parent)
-    assert cwd.startswith("/") and cwd.startswith(RELEASE.rstrip("/")), cwd
+    # exactly the release root or under it: a sibling such as /opt/venvs/pm2-mcp-old is not it
+    assert cwd == RELEASE.rstrip("/") or cwd.startswith(RELEASE), cwd
     assert not (cwd == checkout or cwd.startswith(checkout + "/")), cwd
 
 
